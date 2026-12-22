@@ -1,0 +1,7 @@
+node_modules/
+.env
+server/data/
+# Real resumes are private. Only sample job descriptions are tracked.
+samples/*
+!samples/jobs/
+.claude/settings.local.json
