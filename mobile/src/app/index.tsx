@@ -2,7 +2,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable } from 'react-native';
 import { api, ApiError, loadConnection, messageOf, signOut } from '../api';
-import type { ApplicationSummary, Profile, ServerStatus, Status } from '../api';
+import type { Account, ApplicationSummary, Profile, ServerStatus, Status } from '../api';
+import { Google } from '../components/Google';
 import { Button, Card, Chip, ErrorNote, Page, Row, T, Working } from '../components/ui';
 
 const LABEL: Record<Status, string> = {
@@ -10,7 +11,7 @@ const LABEL: Record<Status, string> = {
 };
 
 export default function Home() {
-  const [data, setData] = useState<{ email: string; status: ServerStatus; profile: Profile | null; list: ApplicationSummary[] } | null>(null);
+  const [data, setData] = useState<{ account: Account; status: ServerStatus; profile: Profile | null; list: ApplicationSummary[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const latest = useRef(0); // A slow reply must not show one person's data to the next.
@@ -22,8 +23,8 @@ export default function Home() {
       const c = await loadConnection();
       if (!c) return router.push('/connect');
       if (!c.session) { setData(null); return router.push('/login'); }
-      const [status, profile, list] = await Promise.all([api.status(), api.profile(), api.applications()]);
-      if (turn === latest.current) setData({ email: c.session.email, status, profile, list });
+      const [status, account, profile, list] = await Promise.all([api.status(), api.account(), api.profile(), api.applications()]);
+      if (turn === latest.current) setData({ account, status, profile, list });
     } catch (e) {
       if (turn !== latest.current) return;
       if (e instanceof ApiError && e.code === 'signed_out') { setData(null); return router.push('/login'); }
@@ -66,8 +67,9 @@ export default function Home() {
       ))}
       {ready ? <Button kind="plain" title="Edit profile" onPress={() => router.push('/profile')} /> : null}
       <Button kind="plain" title="Connection" onPress={() => router.push('/connect')} />
+      {data?.status.google && !data.account.google ? <Google link onDone={load} /> : null}
       {data ? <Button kind="plain" title="Sign out" onPress={leave} /> : null}
-      {data ? <T kind="quiet" style={{ textAlign: 'center' }}>Signed in as {data.email}</T> : null}
+      {data ? <T kind="quiet" style={{ textAlign: 'center' }}>Signed in as {data.account.email}{data.account.google ? ', with Google connected' : ''}</T> : null}
       {data && !data.status.demo ? <T kind="quiet" style={{ textAlign: 'center' }}>AI spending this month: ${data.status.spentUsd.toFixed(2)} of ${data.status.limitUsd}</T> : null}
     </Page>
   );

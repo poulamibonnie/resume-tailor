@@ -4,6 +4,7 @@ import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { ClaudeAi } from './ai.ts';
 import { DemoAi } from './demo.ts';
+import { GoogleSignIn } from './google.ts';
 import { buildServer } from './server.ts';
 import { Store } from './store.ts';
 
@@ -24,9 +25,13 @@ const limitUsd = Number(process.env.MONTHLY_LIMIT_USD || 20);
 const port = Number(process.env.PORT || 8787);
 if (!Number.isFinite(limitUsd) || limitUsd < 0) throw new Error('MONTHLY_LIMIT_USD in server/.env must be a number.');
 
+const googleId = process.env.GOOGLE_CLIENT_ID?.trim(), googleSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+if (!googleId !== !googleSecret) throw new Error('Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server/.env, or neither.');
+
 const store = new Store(path(demo ? 'data/demo.db' : 'data/resume-tailor.db'));
 const ai = (s: Store) => (demo ? new DemoAi() : new ClaudeAi(s, limitUsd));
-await buildServer({ store, ai, accessCode, demo, limitUsd }).listen({ port, host: '0.0.0.0' });
+const google = googleId && googleSecret ? new GoogleSignIn(store, { id: googleId, secret: googleSecret }) : null;
+await buildServer({ store, ai, accessCode, demo, limitUsd, google }).listen({ port, host: '0.0.0.0' });
 
 const addresses = Object.values(networkInterfaces()).flat().filter(a => a?.family === 'IPv4' && !a.internal).map(a => `http://${a!.address}:${port}`);
 console.log(`

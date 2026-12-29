@@ -1,6 +1,7 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
-import { messageOf, signIn, signUp } from '../api';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { api, messageOf, signIn, signUp } from '../api';
+import { Google } from '../components/Google';
 import { Button, Card, ErrorNote, Field, Page, T } from '../components/ui';
 
 export default function Login() {
@@ -10,6 +11,10 @@ export default function Login() {
   const [again, setAgain] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [google, setGoogle] = useState(false);
+  // Without an answer the button stays hidden. Password sign-in shows any connection problem.
+  useFocusEffect(useCallback(() => { api.status().then(s => setGoogle(s.google), () => {}); }, []));
 
   const submit = async () => {
     if (creating && password !== again) return setError('The two passwords are different.');
@@ -38,6 +43,7 @@ export default function Login() {
         <Button title={creating ? 'Create account' : 'Sign in'} onPress={submit} busy={busy} disabled={!email.trim() || !password || (creating && !again)} />
       </Card>
       <ErrorNote text={error} />
+      {google ? <Google onDone={() => router.dismissTo('/')} /> : null}
       <Button kind="plain" title={creating ? 'I already have an account' : 'Create an account'} disabled={busy} onPress={swap} />
       <Button kind="plain" title="Connection" disabled={busy} onPress={() => router.push('/connect')} />
       <T kind="quiet">{creating

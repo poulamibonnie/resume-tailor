@@ -3,7 +3,7 @@ import { File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as SecureStore from 'expo-secure-store';
 import { shareAsync } from 'expo-sharing';
-import type { Application, ApplicationSummary, Level, Profile, ProfileEdit, ServerStatus, Session } from '../../server/src/types';
+import type { Account, Application, ApplicationSummary, GoogleResult, GoogleStart, Level, Profile, ProfileEdit, ServerStatus, Session } from '../../server/src/types';
 
 export type * from '../../server/src/types';
 
@@ -56,6 +56,16 @@ async function startSession(path: string, email: string, password: string) {
 export const signUp = (email: string, password: string) => startSession('/auth/signup', email, password);
 export const signIn = (email: string, password: string) => startSession('/auth/login', email, password);
 
+export const startGoogle = () => json<GoogleStart>('POST', '/auth/google');
+export const connectGoogle = () => json<GoogleStart>('POST', '/auth/google/link');
+/** Returns true once Google has approved. Nothing is saved if the person has cancelled meanwhile. */
+export async function finishGoogle(flowId: string, wanted: () => boolean): Promise<boolean> {
+  const r = await json<GoogleResult>('POST', '/auth/google/finish', { flowId });
+  if (r.pending) return false;
+  if (r.session && wanted()) await save({ ...connection!, session: r.session });
+  return true;
+}
+
 /** Signs out on this phone even if the PC cannot be reached. */
 export async function signOut() {
   try {
@@ -95,6 +105,7 @@ const get = <T>(path: string) => json<T>('GET', path);
 
 export const api = {
   status: () => get<ServerStatus>('/status'),
+  account: () => get<Account>('/account'),
   profile: async () => (await get<{ profile: Profile | null }>('/profile')).profile,
   importFile: (uri: string) => json<Profile>('POST', '/resumes', new File(uri)),
   importText: (text: string) => json<Profile>('POST', '/resumes', { text }),

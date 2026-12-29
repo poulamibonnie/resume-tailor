@@ -46,6 +46,19 @@ each time. If you change something afterwards, tap **Update score**. Each update
 - **Forgot a password?** Double-click `reset-password.cmd`. For the demo, run `npm run reset-password -- --demo` in `server`.
 - The monthly spending limit covers everyone together.
 
+### Continue with Google (optional)
+
+Set this up once on the PC. The sign-in button appears only after that.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/auth/clients), create or choose a project. If asked, fill in
+   the app name and your email, and choose **External** users.
+2. While the app is in testing, add each person's Google address as a test user on the **Audience** page.
+3. On the **Clients** page, create a client of type **TVs and Limited Input devices**.
+4. Put its ID and secret in `server/.env` as `GOOGLE_CLIENT_ID=` and `GOOGLE_CLIENT_SECRET=`, then restart the server.
+
+In the app, tap **Continue with Google**, enter the code on Google's page, and come back. Never enter a code someone else
+sent you. If you already have an account with that email, sign in with your password first and tap **Connect Google**.
+
 ## Privacy
 
 - Your resume, jobs and answers are stored unencrypted in `server/data/` on this PC.

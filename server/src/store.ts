@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Application, Profile } from './types.ts';
+import type { Account, Application, Profile } from './types.ts';
 
 type Table = 'profiles' | 'applications';
 
@@ -30,6 +30,7 @@ export class Store {
         input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL, ms INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS google_accounts (google_id TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE);
     `);
   }
 
@@ -42,7 +43,7 @@ export class Store {
 
   // ---------- Accounts ----------
 
-  /** Returns null if the email is taken. The first account gets the data saved before accounts existed, which belongs to 'me'. */
+  /** Returns null if the email is taken. An empty hash means the account has no password. The first account gets the data saved before accounts existed, which belongs to 'me'. */
   addUser(email: string, passwordHash: string): { id: string; email: string } | null {
     if (this.userByEmail(email)) return null;
     const id = this.db.prepare('SELECT 1 FROM users LIMIT 1').get() ? randomUUID() : 'me';
@@ -52,6 +53,18 @@ export class Store {
   userByEmail(email: string): { id: string; email: string; passwordHash: string } | null {
     const row = this.db.prepare('SELECT id, email, password_hash FROM users WHERE email = ?').get(email);
     return row ? { id: row.id as string, email: row.email as string, passwordHash: row.password_hash as string } : null;
+  }
+  account(): Account | null {
+    const row = this.db.prepare('SELECT email, EXISTS (SELECT 1 FROM google_accounts WHERE user_id = users.id) AS google FROM users WHERE id = ?').get(this.userId);
+    return row ? { email: row.email as string, google: !!row.google } : null;
+  }
+  userByGoogle(googleId: string): { id: string; email: string } | null {
+    const row = this.db.prepare('SELECT id, email FROM users JOIN google_accounts ON user_id = id WHERE google_id = ?').get(googleId);
+    return row ? { id: row.id as string, email: row.email as string } : null;
+  }
+  /** Returns false if either side is already connected. */
+  linkGoogle(googleId: string, userId: string): boolean {
+    return this.db.prepare('INSERT OR IGNORE INTO google_accounts VALUES (?, ?)').run(googleId, userId).changes === 1;
   }
   setPassword(email: string, passwordHash: string): boolean {
     const user = this.userByEmail(email);

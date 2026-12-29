@@ -272,7 +272,7 @@ test('every route except status, sign-up and sign-in needs a session', async () 
   assert.equal((await call('GET', '/status', undefined, 'CODE', '')).status, 200);
   for (const [method, url] of [['GET', '/profile'], ['PUT', '/profile'], ['DELETE', '/profile'], ['POST', '/profile/confirm'], ['POST', '/resumes'], ['GET', '/applications'], ['POST', '/applications'],
     ['GET', '/applications/x'], ['DELETE', '/applications/x'], ['POST', '/applications/x/answers'], ['POST', '/applications/x/generate'], ['POST', '/applications/x/retry'], ['PATCH', '/applications/x/requirements/y'],
-    ['PATCH', '/applications/x/bullets/y'], ['POST', '/applications/x/accept-all'], ['POST', '/applications/x/score'], ['GET', '/applications/x/export'], ['POST', '/auth/logout']] as const) {
+    ['PATCH', '/applications/x/bullets/y'], ['POST', '/applications/x/accept-all'], ['POST', '/applications/x/score'], ['GET', '/applications/x/export'], ['POST', '/auth/logout'], ['POST', '/auth/google/link'], ['GET', '/account']] as const) {
     const r = await call(method, url, undefined, 'CODE', 'made-up');
     assert.deepEqual([r.status, r.body.code], [401, 'signed_out'], `${method} ${url}`);
   }

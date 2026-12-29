@@ -257,4 +257,8 @@ export type ApplicationSummary = {
 
 /** What the phone keeps after signing in. */
 export type Session = { token: string; email: string };
-export type ServerStatus = { demo: boolean; spentUsd: number; limitUsd: number };
+export type Account = { email: string; google: boolean };
+export type GoogleStart = { flowId: string; userCode: string; url: string; interval: number };
+/** `session` is null when Google was connected to an account that is already signed in. */
+export type GoogleResult = { pending: true } | { pending: false; session: Session | null };
+export type ServerStatus = { demo: boolean; spentUsd: number; limitUsd: number; google: boolean };

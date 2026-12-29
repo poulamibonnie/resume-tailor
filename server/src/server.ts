@@ -7,6 +7,7 @@ import type { Ai, ResumeInput } from './ai.ts';
 import { signIn, signOut, signUp, userForToken } from './auth.ts';
 import { AppError } from './errors.ts';
 import { buildResume, toDocx, toHtml } from './export.ts';
+import type { GoogleSignIn } from './google.ts';
 import { Pipeline } from './pipeline.ts';
 import type { Store } from './store.ts';
 import { Level } from './types.ts';
@@ -43,7 +44,7 @@ export async function readResumeFile(file: Buffer): Promise<ResumeInput> {
   throw new AppError('file_type', 'Choose a PDF or DOCX file.', 415);
 }
 
-export function buildServer(o: { store: Store; ai: (store: Store) => Ai; accessCode: string; demo: boolean; limitUsd: number }) {
+export function buildServer(o: { store: Store; ai: (store: Store) => Ai; accessCode: string; demo: boolean; limitUsd: number; google?: GoogleSignIn | null }) {
   const { store } = o;
   type User = { store: Store; pipeline: Pipeline };
   // One pipeline per user, kept because it remembers which answers are still being read.
@@ -70,7 +71,7 @@ export function buildServer(o: { store: Store; ai: (store: Store) => Ai; accessC
     return f && Date.now() - f.since < 60_000 ? f : { count: 0, since: Date.now() };
   };
   const token = (req: FastifyRequest) => String(req.headers.authorization ?? '').replace(/^Bearer /, '');
-  const NO_SIGN_IN = new Set(['/v1/status', '/v1/auth/signup', '/v1/auth/login']);
+  const NO_SIGN_IN = new Set(['/v1/status', '/v1/auth/signup', '/v1/auth/login', '/v1/auth/google', '/v1/auth/google/finish']);
 
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
 
@@ -98,7 +99,7 @@ export function buildServer(o: { store: Store; ai: (store: Store) => Ai; accessC
 
   const id = (req: { params: unknown }) => Id.parse(req.params).id;
 
-  app.get('/v1/status', (): ServerStatus => ({ demo: o.demo, spentUsd: store.spentThisMonth(), limitUsd: o.limitUsd }));
+  app.get('/v1/status', (): ServerStatus => ({ demo: o.demo, spentUsd: store.spentThisMonth(), limitUsd: o.limitUsd, google: !!o.google }));
 
   /** Counted before the slow password check, so guesses sent at the same time are limited too. */
   const limited = async <T>(req: FastifyRequest, work: () => Promise<T>): Promise<T> => {
@@ -120,6 +121,14 @@ export function buildServer(o: { store: Store; ai: (store: Store) => Ai; accessC
     const { email, password } = Credentials.parse(req.body);
     return limited(req, () => signIn(store, email, password));
   });
+  const google = () => {
+    if (!o.google) throw new AppError('google_off', 'Google sign-in is not set up on the PC. See README.md.', 404);
+    return o.google;
+  };
+  app.post('/v1/auth/google', async req => google().start(req.ip, null));
+  app.post('/v1/auth/google/link', async req => google().start(req.ip, me(req).store.userId));
+  app.post('/v1/auth/google/finish', async req => google().finish(z.object({ flowId: z.string().max(100) }).parse(req.body).flowId, userForToken(store, token(req))));
+  app.get('/v1/account', req => me(req).store.account());
   app.post('/v1/auth/logout', req => { signOut(store, token(req)); return { signedOut: true }; });
 
   app.post('/v1/resumes', async (req, reply) => {

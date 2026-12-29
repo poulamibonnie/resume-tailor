@@ -48,6 +48,7 @@ The `.cmd` files in the root are double-click launchers for the user.
 | `export.ts` | Builds the resume as DOCX, or HTML that the phone prints to PDF |
 | `store.ts` | SQLite (`node:sqlite`): users, sessions, AI calls, one JSON record per profile or application |
 | `auth.ts` | Sign-up, sign-in, sessions, password reset |
+| `google.ts` | Google sign-in with the OAuth 2.0 device flow. Off unless both `GOOGLE_CLIENT_*` values are in `.env` |
 | `types.ts` | Zod schemas for AI output, plus all shared types |
 
 Node runs the TypeScript directly, with no build step. So use `.ts` in relative imports, `import type` for types, and no
@@ -77,7 +78,10 @@ Long steps answer 202 and run in the background. The phone polls every 2 seconds
 - Eligibility items are never scored, sent for matching or exported.
 - Queries for user data go through a `Store` scoped with `forUser`. The spending limit covers all users together.
 - The first account gets the ID `me`, which owns data saved before accounts existed.
-- Every request needs `X-Access-Code`. All routes except status, sign-up and sign-in also need a session.
+- Every request needs `X-Access-Code`. All routes except status, sign-up and sign-in (password or Google)
+  also need a session.
+- Google accounts are matched by Google's ID, never by email: password sign-up does not prove who owns an address. An
+  empty `password_hash` means the account only uses Google.
 - AI schemas: every field is required, and nullable if it may be absent. If the model changes, update `PRICE` too.
 - Throw `AppError(code, message, http, retryable)` for expected errors. The app shows `message` to the user as is.
 

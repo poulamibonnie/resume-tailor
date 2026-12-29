@@ -26,7 +26,7 @@ function checkNewPassword(password: string) {
 }
 
 /** Only a hash of the token is stored, so a copy of the database cannot be used to sign in. */
-function startSession(store: Store, user: { id: string; email: string }): Session {
+export function startSession(store: Store, user: { id: string; email: string }): Session {
   const token = randomBytes(32).toString('base64url');
   store.addSession(hashToken(token), user.id, new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString());
   return { token, email: user.email };
@@ -42,10 +42,10 @@ export async function signUp(store: Store, email: string, password: string): Pro
 
 export async function signIn(store: Store, email: string, password: string): Promise<Session> {
   const user = store.userByEmail(email.trim().toLowerCase());
-  // An unknown email takes as long as a wrong password, so timing does not reveal who has an account.
-  const [salt, key] = (user?.passwordHash ?? `${'A'.repeat(22)}==:${'A'.repeat(43)}=`).split(':').map(s => Buffer.from(s, 'base64')) as [Buffer, Buffer];
+  // An unknown email, or an account that only uses Google, takes as long as a wrong password, so timing does not reveal who has an account.
+  const [salt, key] = (user?.passwordHash || `${'A'.repeat(22)}==:${'A'.repeat(43)}=`).split(':').map(s => Buffer.from(s, 'base64')) as [Buffer, Buffer];
   const matches = timingSafeEqual(await derive(password, salt), key);
-  if (!user || !matches) throw new AppError('sign_in', 'Wrong email or password.', 401);
+  if (!user?.passwordHash || !matches) throw new AppError('sign_in', 'Wrong email or password.', 401);
   return startSession(store, user);
 }
 
