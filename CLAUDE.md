@@ -43,8 +43,8 @@ The `.cmd` files in the root are double-click launchers for the user.
 | `pipeline.ts` | The workflow: import, analyze, answer, write, review. One instance per user |
 | `ai.ts` | `Ai` interface and `ClaudeAi`: prompts, model, prices, spending limit |
 | `demo.ts` | `DemoAi`: canned replies. Must implement every `Ai` method |
-| `facts.ts` | Fact list, and code checks on numbers, calculations, jobs and employers |
-| `score.ts` | Match score, cleaning of AI matches, choice of gaps to ask about |
+| `facts.ts` | Fact list, and code checks on numbers, calculations, employers, titles, dates and certifications |
+| `score.ts` | Cleaning of AI scores and matches, years worked, choice of gaps to ask about |
 | `export.ts` | Builds the resume as DOCX, or HTML that the phone prints to PDF |
 | `store.ts` | SQLite (`node:sqlite`): users, sessions, AI calls, one JSON record per profile or application |
 | `auth.ts` | Sign-up, sign-in, sessions, password reset |
@@ -57,10 +57,10 @@ enums, namespaces or constructor parameter properties.
 
 `analyzing` → `needs_answers` (skipped if there are no open gaps) → `generating` → `in_review` → `exported`. Either working step can go to `failed`.
 
-1. **Analyze:** read job → match facts → choose up to 8 questions. Each step is saved, so a retry skips finished steps.
+1. **Analyze:** read job → match facts → score → choose up to 8 questions. Each step is saved, so a retry skips finished steps.
 2. **Answer:** each answer becomes facts on the application and on the master profile, for reuse.
 3. **Write:** draft → code checks (`checkDraft`) → AI check. Failures get one rewrite. After a second failure the original
-   bullet is kept, or a new bullet is dropped.
+   bullet is kept, or a new bullet is dropped. Then the AI scores the new resume.
 4. **Review:** every bullet must be decided before export. Changing a decision after export returns it to `in_review`.
 
 Long steps answer 202 and run in the background. The phone polls every 2 seconds.
@@ -72,7 +72,8 @@ Long steps answer 202 and run in the background. The phone polls every 2 seconds
 - An application holds its own copy of the profile, so later profile edits do not change it.
 - `updateProfile` and `updateApplication` never insert, so a record deleted during AI work stays deleted.
 - The phone creates the application ID, so a repeated tap does not pay twice.
-- `scoreNow` measures the resume that would be exported, not what the user said in chat. Call `rescore` after changes.
+- The AI gives the score. `scoreNow` rates the resume that would be exported, not what the user said in chat. Save changes
+  with `save`, which sets `scoreStale`. Only `updateScore` or the pipeline scores again, because each score costs money.
 - Eligibility items are never scored, sent for matching or exported.
 - Queries for user data go through a `Store` scoped with `forUser`. The spending limit covers all users together.
 - The first account gets the ID `me`, which owns data saved before accounts existed.

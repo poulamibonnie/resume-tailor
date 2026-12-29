@@ -14,7 +14,7 @@ export function Questions({ app, busy, error, run, onClose }: Shared & { onClose
   };
   return (
     <Page>
-      <T kind="quiet">Question {asked.filter(g => g.status !== 'open').length + 1} of {asked.length}   Match score {app.scoreNow?.total}</T>
+      <T kind="quiet">Question {asked.filter(g => g.status !== 'open').length + 1} of {asked.length}</T>
       <Card>
         {bullet ? <T kind="quiet">“{bullet.text}”</T> : null}
         <T kind="heading">{gap.question}</T>

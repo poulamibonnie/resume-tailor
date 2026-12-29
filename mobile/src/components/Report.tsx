@@ -25,7 +25,7 @@ export function Report({ app, busy, error, run, onAsk, onDelete }: Shared & { on
         <Button kind="plain" title="Skip questions and write my resume" onPress={generate} busy={busy} /></>
     ) : <Button title="Write my resume" onPress={generate} busy={busy} />}>
       <ErrorNote text={error} />
-      <ScoreCard app={app} />
+      <ScoreCard app={app} busy={busy} run={run} />
       <Card>
         <T kind="heading">What the job asks for</T>
         <T kind="quiet">Tap a level if the app judged it wrong.</T>

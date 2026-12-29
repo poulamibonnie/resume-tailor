@@ -66,16 +66,21 @@ test('every schema keeps to what the API accepts', async () => {
   const visa: Requirement = { ...req, id: 'r2', text: 'Work authorization', level: 'eligibility' };
   const gap = { id: 'g1', type: 'skill' as const, requirementId: 'r1', bulletId: null, note: '', points: 1, question: 'q', quickReplies: [], answer: null, status: 'open' as const };
   const match = await demo.match(p, 't', [req]);
-  const { ai } = make({ body: r }, { body: match }, { body: { questions: [] } }, { body: { confirmsRequirement: false, adds: [], skills: [], facts: [] } }, { body: { bullets: [] } }, { body: { results: [] } });
+  const resume = { name: 'Alex Sample', contact: 'alex@example.com', summary: null, skills: ['Java'], jobs: [], education: [], certifications: [] };
+  const input = { job: { title: 't', minYears: null }, requirements: [req, visa], resume, years: 3, layout: r.layout, reference: null };
+  const score = await demo.score(input);
+  const { ai } = make({ body: r }, { body: match }, { body: { questions: [] } }, { body: { confirmsRequirement: false, skills: [], facts: [] } }, { body: { bullets: [] } }, { body: { results: [] } }, { body: score });
   await ai.parseResume({ kind: 'pdf', base64: 'JVBERi0=' });
   await ai.match(p, 't', [req, visa]);
   await ai.ask(p, [req], [gap]);
   await ai.readAnswer(p, req, gap, 'a');
   await ai.write({ profile: p, job: 't', requirements: [req, visa], match, fix: [] });
   await ai.check(p, []);
-  assert.equal(requests.length, 6);
+  await ai.score(input);
+  assert.equal(requests.length, 7);
+  assert.ok(!/Alex Sample|alex@/.test(JSON.stringify(requests[6])), 'scoring does not need to know who it is');
   assert.equal(requests[0].messages[0].content[0].type, 'document');
-  assert.ok(!JSON.stringify(requests).includes('Work authorization'), 'eligibility items are not used for writing');
+  assert.ok(!JSON.stringify(requests).includes('Work authorization'), 'eligibility items are not used for writing or scoring');
   const walk = (s: any): void => {
     if (!s || typeof s !== 'object') return;
     assert.ok(!('nullable' in s));

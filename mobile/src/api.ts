@@ -112,6 +112,7 @@ export const api = {
     json<Application>('PATCH', `/applications/${id}/requirements/${rid}`, change),
   decide: (id: string, bulletId: string, decision: 'accepted' | 'edited' | 'rejected', text?: string) =>
     json<Application>('PATCH', `/applications/${id}/bullets/${bulletId}`, { decision, text }),
+  updateScore: (id: string) => json<Application>('POST', `/applications/${id}/score`),
   acceptAll: (id: string) => json<Application>('POST', `/applications/${id}/accept-all`),
 };
 

@@ -55,7 +55,7 @@ export default function ApplicationScreen() {
   if (!app) return <Page>{title}<ErrorNote text={error} />{error ? <Button title="Try again" onPress={() => run(() => api.application(id))} /> : <Working text="Loading" />}</Page>;
 
   if (working) {
-    const step = app.status === 'generating' ? 'Writing your bullets and checking every fact' : !app.job ? 'Reading the job description' : !app.match ? 'Comparing it with your experience' : 'Preparing your questions';
+    const step = app.status === 'generating' ? (app.bullets ? 'Scoring your new resume' : 'Writing your bullets and checking every fact') : !app.job ? 'Reading the job description' : !app.match ? 'Comparing it with your experience' : !app.scoreBefore ? 'Scoring your resume' : 'Preparing your questions';
     return <Page>{title}<Working text={`${step}. You can close the app; your PC keeps working.`} /><ErrorNote text={error} /></Page>;
   }
   if (app.status === 'failed') {

@@ -63,7 +63,7 @@ test('full flow from resume to a readable DOCX', async () => {
 
   const kafka = open.find(g => g.question!.includes('Kafka'))!;
   a = (await call('POST', `/applications/${id}/answers`, { gapId: kafka.id, answer: 'Used Kafka to send order events between 6 services' })).body;
-  assert.ok(a.scoreNow!.total > before);
+  assert.ok(a.scoreStale && a.scoreNow!.total === before, 'an answer alone does not change the score');
   const writing = a.gaps!.find(g => g.question?.includes('Technical writing'))!;
   a = (await call('POST', `/applications/${id}/answers`, { gapId: writing.id, answer: null })).body;
   assert.equal(a.gaps!.find(g => g.id === writing.id)!.status, 'skipped');
@@ -75,7 +75,7 @@ test('full flow from resume to a readable DOCX', async () => {
   assert.ok(texts.some(t => t.includes('60%')));
   assert.ok(texts.some(t => t.includes('Kafka')));
   assert.ok(!texts.some(t => t.includes('25 engineers')), 'the invented bullet was rewritten');
-  assert.ok(a.scoreNow!.total > before);
+  assert.ok(a.scoreNow!.total > before && !a.scoreStale);
 
   assert.equal((await call('GET', `/applications/${id}/export?format=docx`)).status, 409); // Not reviewed yet.
   const report = a.bullets!.find(b => b.text.includes('60%'))!;
@@ -94,7 +94,7 @@ test('full flow from resume to a readable DOCX', async () => {
   assert.equal((await call('GET', `/applications/${id}`)).body.status, 'exported');
 });
 
-test('levels change the score and eligibility does not', async () => {
+test('changed levels need a new score and eligibility does not', async () => {
   const { call, until, withProfile } = setup();
   await withProfile();
   const id = randomUUID();
@@ -103,11 +103,84 @@ test('levels change the score and eligibility does not', async () => {
   const start = a.scoreNow!.total;
   const visa = a.requirements.find(r => r.level === 'eligibility')!;
   a = (await call('PATCH', `/applications/${id}/requirements/${visa.id}`, { eligible: false })).body;
-  assert.equal(a.scoreNow!.total, start);
+  assert.ok(!a.scoreStale);
   const missing = a.requirements.find(r => r.text === 'Kafka')!;
   a = (await call('PATCH', `/applications/${id}/requirements/${missing.id}`, { level: 'preferred' })).body;
   assert.equal(a.requirements.find(r => r.text === 'RabbitMQ')!.level, 'preferred');
+  assert.ok(a.scoreStale);
+  a = (await call('POST', `/applications/${id}/score`)).body;
+  assert.ok(!a.scoreStale);
   assert.notEqual(a.scoreNow!.total, start);
+  assert.equal(a.scoreBefore!.total, a.scoreNow!.total, 'both are judged against the new levels');
+});
+
+test('the AI scores the resume that would be exported', async () => {
+  const ai = new DemoAi(0);
+  const seen: Parameters<Ai['score']>[0][] = [];
+  const score = ai.score.bind(ai);
+  let fail = false;
+  ai.score = async input => { seen.push(structuredClone(input)); if (fail) throw new Error('offline'); return score(input); };
+  const { call, until, withProfile } = setup(ai);
+  await withProfile();
+  const id = randomUUID();
+  await call('POST', '/applications', { id, jobText });
+  await until(id, 'needs_answers');
+  assert.equal(seen.length, 1);
+  fail = true;
+  await call('POST', `/applications/${id}/generate`);
+  let a = await until(id, 'in_review', 'failed');
+  assert.equal(a.status, 'in_review', 'a failed score does not hold back finished bullets');
+  assert.ok(a.scoreStale);
+  fail = false;
+  a = (await call('POST', `/applications/${id}/score`)).body;
+  assert.ok(!a.scoreStale);
+  assert.equal(seen.at(-1)!.reference!.score.total, a.scoreBefore!.total);
+  const b = a.bullets!.find(x => x.text.includes('60%'))!;
+  a = (await call('PATCH', `/applications/${id}/bullets/${b.id}`, { decision: 'accepted' })).body;
+  assert.ok(!a.scoreStale, 'accepting changes nothing in the resume');
+  a = (await call('PATCH', `/applications/${id}/bullets/${b.id}`, { decision: 'edited', text: 'My own words' })).body;
+  assert.ok(a.scoreStale);
+  await call('POST', `/applications/${id}/score`);
+  const sent = JSON.stringify(seen.at(-1)!.resume);
+  assert.ok(sent.includes('My own words') && !sent.includes('60%'));
+});
+
+test('an eligibility item is compared with the facts before it is scored', async () => {
+  const ai = new DemoAi(0);
+  const readJob = ai.readJob.bind(ai), match = ai.match.bind(ai);
+  const sent: string[][] = [];
+  ai.readJob = async () => { const j = await readJob(); j.requirements.find(r => r.text === 'Java')!.level = 'eligibility'; return j; };
+  let fail = false;
+  ai.match = (p, t, reqs) => { sent.push(reqs.map(r => r.text)); if (fail) throw new Error('offline'); return match(p, t, reqs); };
+  const { call, until, withProfile } = setup(ai);
+  await withProfile();
+  const id = randomUUID();
+  await call('POST', '/applications', { id, jobText });
+  const java = (await until(id, 'needs_answers')).requirements.find(r => r.text === 'Java')!;
+  const change = (level: string) => call('PATCH', `/applications/${id}/requirements/${java.id}`, { level });
+  assert.ok(!sent[0]!.includes('Java'));
+  fail = true;
+  assert.equal((await change('core')).status, 500);
+  assert.equal((await call('GET', `/applications/${id}`)).body.requirements.find((r: { id: string }) => r.id === java.id).level, 'eligibility');
+  fail = false;
+  const a = (await change('core')).body as Application;
+  assert.equal(a.match!.matches.find(m => m.requirementId === java.id)!.strength, 'shown');
+  await change('preferred');
+  assert.deepEqual(sent.slice(1), [['Java'], ['Java']], 'only the failed try and one more, with nothing else sent');
+});
+
+test('unexpected errors are logged without their message', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const ai = new DemoAi(0);
+  ai.readJob = async () => { throw new Error('first line\nprivate resume text\n    at private place'); };
+  const { call, until, withProfile } = setup(ai);
+  await withProfile();
+  const id = randomUUID();
+  await call('POST', '/applications', { id, jobText });
+  await until(id, 'failed');
+  const logged = log.mock.calls.map(c => c.arguments.join(' ')).join();
+  assert.match(logged, /Error at flow\.test\.ts:\d+/);
+  assert.ok(!/private|first line/.test(logged));
 });
 
 test('retry runs only the failed step', async () => {
@@ -129,7 +202,7 @@ test('retry runs only the failed step', async () => {
 
 test('drops numbers the user never said', async () => {
   const ai = new DemoAi(0);
-  ai.readAnswer = async (p) => ({ confirmsRequirement: true, adds: [], skills: ['Kafka', 'Terraform'], facts: [{ text: 'Used Kafka for 900 services', experienceId: p.experiences[0]!.id }] });
+  ai.readAnswer = async (p) => ({ confirmsRequirement: true, skills: ['Kafka', 'Terraform'], facts: [{ text: 'Used Kafka for 900 services', experienceId: p.experiences[0]!.id }] });
   const { call, until, withProfile, store } = setup(ai);
   await withProfile();
   const id = randomUUID();
@@ -199,7 +272,7 @@ test('every route except status, sign-up and sign-in needs a session', async () 
   assert.equal((await call('GET', '/status', undefined, 'CODE', '')).status, 200);
   for (const [method, url] of [['GET', '/profile'], ['PUT', '/profile'], ['DELETE', '/profile'], ['POST', '/profile/confirm'], ['POST', '/resumes'], ['GET', '/applications'], ['POST', '/applications'],
     ['GET', '/applications/x'], ['DELETE', '/applications/x'], ['POST', '/applications/x/answers'], ['POST', '/applications/x/generate'], ['POST', '/applications/x/retry'], ['PATCH', '/applications/x/requirements/y'],
-    ['PATCH', '/applications/x/bullets/y'], ['POST', '/applications/x/accept-all'], ['GET', '/applications/x/export'], ['POST', '/auth/logout']] as const) {
+    ['PATCH', '/applications/x/bullets/y'], ['POST', '/applications/x/accept-all'], ['POST', '/applications/x/score'], ['GET', '/applications/x/export'], ['POST', '/auth/logout']] as const) {
     const r = await call(method, url, undefined, 'CODE', 'made-up');
     assert.deepEqual([r.status, r.body.code], [401, 'signed_out'], `${method} ${url}`);
   }

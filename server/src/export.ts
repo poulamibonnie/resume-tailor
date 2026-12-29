@@ -1,9 +1,6 @@
 import { AlignmentType, BorderStyle, Document, HeadingLevel, LevelFormat, Packer, Paragraph, TabStopType, TextRun } from 'docx';
 import { finalText } from './score.ts';
-import type { Application } from './types.ts';
-
-type Job = { title: string; employer: string; place: string; dates: string; bullets: string[] };
-export type Resume = { name: string; contact: string; summary: string | null; skills: string[]; jobs: Job[]; education: string[]; certifications: string[] };
+import type { Application, Resume } from './types.ts';
 
 /** Employers, titles, dates and education come straight from the profile. The AI only writes bullets. */
 export function buildResume(app: Application): Resume {

@@ -32,6 +32,11 @@ To use an API key instead, copy `server/.env.example` to `server/.env` and add t
 The server stops using AI when the month's estimated cost reaches `MONTHLY_LIMIT_USD` (default $20). One step already
 running can go slightly over. Set a limit in Claude Console too if you want a hard stop.
 
+## Your score
+
+The AI scores your resume against the job and gives a reason for each part. The same resume can score a little differently
+each time. If you change something afterwards, tap **Update score**. Each update uses a little of your AI budget.
+
 ## Accounts
 
 - Each person signs in with their own email and password, and sees only their own resume and applications.

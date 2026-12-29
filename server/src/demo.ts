@@ -1,6 +1,6 @@
-import type { Ai, WriteInput } from './ai.ts';
+import type { Ai, ScoreInput, WriteInput } from './ai.ts';
 import { allFacts } from './facts.ts';
-import type { CheckResult, Draft, Gap, ParsedJob, ParsedResume, Profile, Requirement } from './types.ts';
+import type { CheckResult, Draft, Gap, ParsedJob, ParsedResume, Profile, Requirement, ScoreResult } from './types.ts';
 
 /** Canned replies for trying the app without Claude access. The files and text you add are not read. */
 
@@ -79,12 +79,11 @@ export class DemoAi implements Ai {
     };
   }
 
-  async readAnswer(p: Profile, req: Requirement | null, gap: Gap, answer: string) {
+  async readAnswer(p: Profile, req: Requirement | null, _gap: Gap, answer: string) {
     await this.wait();
     const no = /^(no\b|i haven't|i don't)/i.test(answer.trim());
     return {
       confirmsRequirement: !no && !!req,
-      adds: !no && gap.bulletId ? ['y' as const] : [],
       skills: !no && req ? [req.text] : [],
       facts: no ? [] : [{ text: answer.trim(), experienceId: p.experiences[0]?.id ?? null }],
     };
@@ -125,5 +124,33 @@ export class DemoAi implements Ai {
   async check(_p: Profile, drafts: Draft[]): Promise<CheckResult> {
     await this.wait();
     return { results: drafts.map((_, index) => ({ index, unsupported: [], supported: true })) };
+  }
+
+  /** A simple word count, so the sample score reacts to changes. */
+  async score({ requirements, resume, layout }: ScoreInput): Promise<ScoreResult> {
+    await this.wait();
+    const bullets = resume.jobs.flatMap(j => j.bullets);
+    const worth = (r: Requirement) => {
+      const has = (list: string[]) => list.some(s => s.toLowerCase().includes(r.text.toLowerCase()));
+      return has(bullets) || (r.text.startsWith("Bachelor's") && resume.education.length) ? 1 : has(resume.skills) ? 0.5 : 0;
+    };
+    const rate = (list: Requirement[]) => {
+      if (!list.length) return null;
+      const best = new Map<string, number>();
+      for (const r of list) best.set(r.group ?? r.id, Math.max(best.get(r.group ?? r.id) ?? 0, worth(r)));
+      const met = [...best.values()].filter(Boolean).length;
+      return { reason: `Your resume mentions ${met} of ${best.size}.`, score: ([...best.values()].reduce((a, b) => a + b, 0) / best.size) * 100 };
+    };
+    const measured = bullets.filter(b => /\d/.test(b)).length;
+    const checks = Object.values(layout);
+    const parts = {
+      required: rate(requirements.filter(r => r.level === 'required' || r.level === 'core')),
+      preferred: rate(requirements.filter(r => r.level === 'preferred')),
+      experience: { reason: 'Your job titles match this role.', score: 100 },
+      bullets: { reason: `${measured} of ${bullets.length} bullets include a number.`, score: bullets.length ? (measured / bullets.length) * 100 : 0 },
+      format: { reason: checks.every(Boolean) ? 'The layout is easy to read.' : 'Part of the layout may be hard to read automatically.', score: (checks.filter(Boolean).length / checks.length) * 100 },
+    };
+    const weighed = ([[parts.required, 40], [parts.preferred, 15], [parts.experience, 15], [parts.bullets, 15], [parts.format, 15]] as const).filter(([p]) => p);
+    return { ...parts, total: weighed.reduce((s, [p, w]) => s + p!.score * w, 0) / weighed.reduce((s, [, w]) => s + w, 0) };
   }
 }

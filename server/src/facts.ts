@@ -1,4 +1,4 @@
-import type { Calculation, Draft, Fact, Profile } from './types.ts';
+import type { Calculation, Draft, Experience, Fact, Profile } from './types.ts';
 
 /** Everything the user has confirmed, in one list. IDs stay stable between calls. */
 export function allFacts(p: Profile): Fact[] {
@@ -44,6 +44,36 @@ export function calculationIsRight(c: Calculation): boolean {
   return Number.isFinite(actual) && Math.abs(actual - c.result) <= (Math.abs(actual) >= 10 ? 0.5 : 0.05);
 }
 
+const RANKS = /\b(?:senior|staff|principal|lead|manager|supervisor|director|chief|president|vp|ceo|cto|cfo|coo|founder|architect|head of)\b/g;
+const CREDENTIAL = /\b(?:certifi|licen[cs]ed|accredit)/;
+const MONTH = /(?<=\S\s)(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?\b/g;
+const hasPhrase = (text: string, phrase: string) =>
+  new RegExp(`(?<![a-z0-9])${phrase.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`).test(text);
+
+/** Titles, employers, dates and certifications the bullet claims but its job and cited facts do not. The AI check covers other wording. */
+function wrongDetails(text: string, exp: Experience, known: Fact[], p: Profile): string[] {
+  const problems: string[] = [];
+  const lower = text.toLowerCase();
+  const cited = known.map(f => f.text).join('\n').toLowerCase();
+  const own = `${cited}\n${exp.title}\n${exp.employer}\n${exp.location ?? ''}\n${exp.start ?? ''}\n${exp.end ?? ''}`.toLowerCase();
+  const isNew = (phrase: string) => !hasPhrase(own, phrase);
+
+  if (p.experiences.some(e => e.employer.length > 2 && lower.includes(e.employer.toLowerCase()) && !own.includes(e.employer.toLowerCase()))
+    || [...text.matchAll(/\bat ((?:[A-Z][\w&'-]*\s?)+)/g)].some(m => m[1]!.trim().split(/\s+/).some(isNew))) {
+    problems.push('It names a different employer.');
+  }
+  const ranks = [...new Set(lower.match(RANKS) ?? [])].filter(isNew);
+  if (ranks.length || p.experiences.some(e => e.title.trim() && hasPhrase(lower, e.title.trim()) && isNew(e.title.trim()))) {
+    problems.push(`It claims a job title or level that is not in the profile for this job${ranks.length ? `: ${ranks.join(', ')}` : ''}.`);
+  }
+  if ((text.match(MONTH) ?? []).some(m => !new RegExp(`\\b${m.slice(0, 3).toLowerCase()}`).test(own))) problems.push('It gives a date that is not in the profile.');
+  if (CREDENTIAL.test(lower) && !CREDENTIAL.test(cited) && !known.some(f => f.kind === 'certification')
+    || p.certifications.some(c => c.trim() && hasPhrase(lower, c.trim()) && !hasPhrase(cited, c.trim()))) {
+    problems.push('It claims a certification that is not in the cited facts.');
+  }
+  return problems;
+}
+
 /** Code checks for one drafted bullet. An empty list means it passed. */
 export function checkDraft(d: Draft, p: Profile): string[] {
   const problems: string[] = [];
@@ -57,6 +87,8 @@ export function checkDraft(d: Draft, p: Profile): string[] {
   if (cited.some(f => !f)) problems.push('It cites a fact that does not exist.');
   const known = cited.filter(f => f !== undefined);
   if (known.some(f => f.experienceId && f.experienceId !== exp.id)) problems.push('It uses a fact from a different job.');
+  if (known.some(f => f.kind === 'answer' && !f.experienceId)) problems.push('It uses an answer that does not say which job it was.');
+  if (!problems.length && !known.some(f => f.experienceId === exp.id)) problems.push('It cites no fact from this job.');
 
   const allowed = new Set(known.flatMap(f => numbersIn(f.text)));
   const values = new Set([...allowed].map(valueOf));
@@ -70,14 +102,7 @@ export function checkDraft(d: Draft, p: Profile): string[] {
     if (!allowed.has(n)) problems.push(`The number ${n} is not in the cited facts.`);
   }
 
-  const text = d.text.toLowerCase();
-  for (const e of p.experiences) {
-    if (e.employer.length > 2 && e.employer.toLowerCase() !== exp.employer.toLowerCase()
-      && text.includes(e.employer.toLowerCase()) && !known.some(f => f.text.toLowerCase().includes(e.employer.toLowerCase()))) {
-      problems.push('It names a different employer.');
-    }
-  }
-  return problems;
+  return [...problems, ...wrongDetails(d.text, exp, known, p)];
 }
 
 /** Numbers in the user's own edit that no confirmed fact contains. */

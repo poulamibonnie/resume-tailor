@@ -30,7 +30,7 @@ export function Review({ app, busy, error, run, onDelete }: Shared & { onDelete:
           : <><Button title="Share PDF" busy={sharing === 'pdf'} disabled={!!sharing || busy} onPress={() => share('pdf')} />
             <Button kind="plain" title="Share Word file" busy={sharing === 'docx'} disabled={!!sharing || busy} onPress={() => share('docx')} /></>}</>
     }>
-      <ScoreCard app={app} />
+      <ScoreCard app={app} busy={busy} run={run} />
       {!bullets.length ? <Card><T>Your bullets already fit this job, so none were rewritten.</T></Card> : null}
       {app.profile.experiences.map(e => {
         const list = bullets.filter(b => b.experienceId === e.id && b.check === 'passed');

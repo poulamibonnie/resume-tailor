@@ -4,11 +4,16 @@ import type { z } from 'zod';
 import { AppError } from './errors.ts';
 import { allFacts } from './facts.ts';
 import type { Store } from './store.ts';
-import { AnswerResult, CheckResult, Drafts, MatchResult, ParsedJob, ParsedResume, Questions } from './types.ts';
-import type { Draft, Gap, Profile, Requirement } from './types.ts';
+import { AnswerResult, CheckResult, Drafts, MatchResult, ParsedJob, ParsedResume, Questions, ScoreResult } from './types.ts';
+import type { Draft, Gap, Profile, Requirement, Resume, Score } from './types.ts';
 
 export type ResumeInput = { kind: 'pdf'; base64: string } | { kind: 'text'; text: string };
 export type WriteInput = { profile: Profile; job: string; requirements: Requirement[]; match: MatchResult; fix: { draft: Draft; problems: string[] }[] };
+export type ScoreInput = {
+  job: { title: string; minYears: number | null }; requirements: Requirement[]; resume: Resume; years: number; layout: Profile['layout'];
+  /** The original resume and its score, so both are judged by the same standard. */
+  reference: { resume: Resume; score: Score } | null;
+};
 
 export interface Ai {
   parseResume(input: ResumeInput): Promise<ParsedResume>;
@@ -18,10 +23,11 @@ export interface Ai {
   readAnswer(p: Profile, req: Requirement | null, gap: Gap, answer: string): Promise<AnswerResult>;
   write(input: WriteInput): Promise<Drafts>;
   check(p: Profile, drafts: Draft[]): Promise<CheckResult>;
+  score(input: ScoreInput): Promise<ScoreResult>;
 }
 
 const MODEL = 'claude-opus-5-6';
-const PROMPT_VERSION = '1';
+const PROMPT_VERSION = '2';
 // US dollars per million tokens.
 const PRICE = { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 };
 
@@ -142,8 +148,7 @@ ${tag('answer', answer)}
 Record only what the answer says.
 - facts: short standalone statements in the person's own terms, keeping every number exactly as given. Never strengthen the wording ("helped" stays "helped"). Set experienceId only when the answer or the bullet makes clear which job it was, else null. Empty list if the answer gives no experience.
 - confirmsRequirement: true only if the answer says they really have the required skill or qualification.
-- skills: names of tools or skills the person says they used.
-- adds: which parts the answer supplies for the bullet: x result, y measure, z method. Empty if there is no bullet.`);
+- skills: names of tools or skills the person says they used.`);
   }
 
   write({ profile: p, job, requirements, match, fix }: WriteInput) {
@@ -160,7 +165,7 @@ Each bullet follows the Google XYZ formula: accomplished X, as measured by Y, by
 - Vary the order and wording so bullets do not all sound the same. Start with a strong but accurate verb. Aim for under 30 words.
 - x, y and z hold the matching part of the text, or null when no fact supplies it. If there is no measure, write a clear X and Z bullet with y null. Never fill the hole with a vague claim such as "significantly".
 - Use the job posting's term for a skill when it means the same thing as the fact.
-- factIds: every fact the bullet relies on, including the original bullet. Facts must come from the same job.
+- factIds: every fact the bullet relies on, including the original bullet. Facts must come from the same job, and at least one must be a bullet or answer from it. Never cite an answer whose experienceId is null.
 - requirementIds: requirements this wording clearly demonstrates.
 - calculations: only for a number that is not written in a fact, such as 10 hours to 4 hours = percent_change 60. Put the source numbers in inputs, in order. Otherwise an empty list.
 - Keep the person's real level of responsibility. Do not turn "helped" into "led".`);
@@ -179,6 +184,27 @@ You are a strict fact checker. Judge each bullet only against its own facts.
 - Rephrasing, equivalent names for a tool and correct calculations are fine.
 - unsupported: the exact words that go too far. Empty when supported.
 - Return one entry for every index.`);
+  }
+
+  score({ job, requirements, resume, years, layout, reference }: ScoreInput) {
+    // The score does not depend on who the person is, so their name and contact details stay out.
+    const body = ({ summary, skills, jobs, education, certifications }: Resume) => ({ summary, skills, jobs, education, certifications });
+    return this.call('score', ScoreResult, 'medium', `${tag('target_job', job)}
+${tag('requirements', needs(requirements))}
+${reference ? `${tag('earlier_resume', body(reference.resume))}\n${tag('earlier_score', reference.score)}\n` : ''}${tag('resume', body(resume))}
+${tag('years_worked', Number(years.toFixed(1)))}
+${tag('layout_checks', layout)}
+
+Score how well the resume matches this job. Judge only what the resume says, as a careful recruiter would. Give each part and the total a score from 0 to 100.
+- required: skills of level "required" or "core". Full credit when a bullet shows real use, about half when it is only listed, none when missing. Null if the job has none.
+- preferred: the same for level "preferred". Null if the job has none.
+- Requirements with the same group are alternatives: the best one counts for the group. Different names for one skill count as the same. Repeating a keyword adds nothing.
+- experience: how close the job titles held are to the target title, and years_worked against minYears when it is given.
+- bullets: how many achievement bullets give a clear result, a measure of it, and how it was done.
+- format: how many layout_checks are true.
+- total: your overall judgment. Required skills matter most, at about 40 of 100 points; the other parts matter about 15 each. Leave out parts that are null.
+- reason: one short, plain sentence to the person, naming what helped or what is missing. Never suggest adding something they may not have done.${reference ? `
+- earlier_score was given to earlier_resume. Use the same standard. Change a part only where the resume, the requirements or the layout changed, and lower it if the resume got weaker.` : ''}`);
   }
 }
 

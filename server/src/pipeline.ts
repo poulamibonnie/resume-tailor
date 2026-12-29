@@ -1,12 +1,19 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Ai, ResumeInput } from './ai.ts';
 import { AppError } from './errors.ts';
+import { buildResume } from './export.ts';
 import { checkDraft, numbersIn, unknownNumbers } from './facts.ts';
-import { chooseGaps, cleanMatch, rescore } from './score.ts';
+import { chooseGaps, cleanMatch, cleanScore, yearsWorked } from './score.ts';
 import type { Store } from './store.ts';
-import type { Application, Bullet, Draft, Fact, Gap, Level, Profile, ProfileEdit } from './types.ts';
+import type { Application, Bullet, Draft, Fact, Gap, Level, MatchResult, Profile, ProfileEdit, Resume } from './types.ts';
 
 const newId = () => randomUUID().slice(0, 8);
+const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+/** Identifies what a score was given for, so the app knows when it is out of date. */
+const scoreKey = (app: Application) => ({
+  levels: hash(app.requirements.filter(r => r.level !== 'eligibility').map(r => [r.id, r.level])),
+  resume: hash([!!app.bullets, buildResume(app)]),
+});
 
 export class Pipeline {
   private store: Store;
@@ -83,7 +90,7 @@ export class Pipeline {
     if (profile.status !== 'confirmed') throw new AppError('not_confirmed', 'Review and confirm your profile first.', 409);
     const app: Application = {
       id, createdAt: new Date().toISOString(), status: 'analyzing', failedDuring: null, error: null, jobText, profile,
-      job: null, requirements: [], initialMatch: null, match: null, gaps: null, bullets: null, scoreBefore: null, scoreNow: null,
+      job: null, requirements: [], match: null, gaps: null, bullets: null, scoreBefore: null, scoreNow: null,
     };
     this.store.addApplication(app);
     return { app, done: this.run(app, 'analyzing') };
@@ -134,9 +141,12 @@ export class Pipeline {
       const scored = app.requirements.filter(r => r.level !== 'eligibility');
       const raw = await this.ai.match(app.profile, app.job.title, scored);
       app.match = cleanMatch(raw, scored, app.profile);
-      app.initialMatch = structuredClone(app.match);
-      rescore(app);
+      app.original = buildResume(app);
       this.store.updateApplication(app);
+    }
+    if (!app.scoreBefore) {
+      Object.assign(app, await this.rate(app));
+      this.save(app);
     }
     if (!app.gaps) {
       const gaps = chooseGaps(app);
@@ -168,7 +178,7 @@ export class Pipeline {
       this.store.updateApplication(before);
       return before;
     }
-    if (this.busy.has(id)) throw new AppError('busy', 'Your last answer is still being saved.', 409);
+    if (this.busy.has(id)) throw new AppError('busy', 'Your last change is still being saved.', 409);
     this.busy.add(id);
     try {
       const requirement = before.requirements.find(r => r.id === asked.requirementId) ?? null;
@@ -197,15 +207,8 @@ export class Pipeline {
           else if (m.strength === 'missing') m.strength = 'listed';
         }
       }
-      const flags = app.match!.bullets.find(b => b.bulletId === gap.bulletId);
-      if (flags && facts.length) {
-        flags.hasX ||= result.adds.includes('x');
-        flags.hasY ||= result.adds.includes('y');
-        flags.hasZ ||= result.adds.includes('z');
-      }
       Object.assign(gap, { status: 'answered', answer: answer.trim() });
-      rescore(app);
-      this.store.updateApplication(app);
+      this.save(app);
       // Remember the answer for later applications, unless the master profile was replaced since.
       const master = this.store.profileById(app.profile.id);
       if (master) {
@@ -219,6 +222,57 @@ export class Pipeline {
   }
 
   private async write(app: Application) {
+    if (!app.bullets) {
+      app.bullets = await this.draftBullets(app);
+      this.store.updateApplication(app);
+    }
+    try {
+      Object.assign(app, await this.rate(app));
+    } catch (e) {
+      message(e); // The bullets are ready, so review can start. The app shows that the score is out of date.
+    }
+    app.status = 'in_review';
+    this.save(app);
+  }
+
+  /** The AI scores the resume as it would be exported now. It scores the original again only if the levels changed. */
+  private async rate(app: Application): Promise<Pick<Application, 'scoreBefore' | 'scoreNow' | 'scoredFor' | 'scoreStale'>> {
+    const scoredFor = scoreKey(app);
+    const common = { job: { title: app.job!.title, minYears: app.job!.minYears }, requirements: app.requirements, years: yearsWorked(app.profile.experiences) };
+    const original: Resume = app.original ?? buildResume({ ...app, bullets: null });
+    const resume = buildResume(app);
+    const scoreBefore = app.scoreBefore && app.scoredFor?.levels === scoredFor.levels ? app.scoreBefore
+      : cleanScore(await this.ai.score({ ...common, resume: original, layout: app.profile.layout, reference: null }));
+    // Exported files always use the app's own simple layout.
+    const layout = app.bullets ? { singleColumn: true, standardHeadings: true, noTables: true, readableDates: true } : app.profile.layout;
+    const scoreNow = !app.bullets && hash(resume) === hash(original) ? scoreBefore
+      : cleanScore(await this.ai.score({ ...common, resume, layout, reference: { resume: original, score: scoreBefore } }));
+    return { scoreBefore, scoreNow, scoredFor, scoreStale: false };
+  }
+
+  /** Saves a change and notes whether the score still belongs to it. */
+  private save(app: Application) {
+    const now = scoreKey(app);
+    app.scoreStale = !!app.match && (now.levels !== app.scoredFor?.levels || now.resume !== app.scoredFor.resume);
+    this.store.updateApplication(app);
+  }
+
+  async updateScore(id: string): Promise<Application> {
+    const app = this.load(id);
+    if (!['needs_answers', 'in_review', 'exported'].includes(app.status)) throw new AppError('busy', 'Wait for this step to finish.', 409);
+    if (this.busy.has(id)) throw new AppError('busy', 'Your last change is still being saved.', 409);
+    this.busy.add(id);
+    try {
+      const rated = await this.rate(app);
+      const now = Object.assign(this.load(id), rated); // It may have changed while the AI was reading.
+      this.save(now);
+      return now;
+    } finally {
+      this.busy.delete(id);
+    }
+  }
+
+  private async draftBullets(app: Application): Promise<Bullet[]> {
     const p = app.profile;
     const originals = new Map(p.experiences.flatMap(e => e.bullets.map(b => [b.id, { text: b.text, experienceId: e.id }] as const)));
     const input = { profile: p, job: app.job!.title, requirements: app.requirements, match: app.match! };
@@ -245,7 +299,7 @@ export class Pipeline {
     }
 
     const real = new Set(app.requirements.map(r => r.id));
-    app.bullets = results
+    return results
       .filter(r => !r.problems.length || r.draft.originalId) // A failed new bullet has nothing to fall back to.
       .map(({ draft, problems }): Bullet => ({
         ...draft, id: newId(), problems, requirementIds: draft.requirementIds.filter(id => real.has(id)),
@@ -253,9 +307,6 @@ export class Pipeline {
         check: problems.length ? 'kept_original' : 'passed',
         decision: problems.length ? 'accepted' : 'pending', userText: null, warning: null,
       }));
-    app.status = 'in_review';
-    rescore(app);
-    this.store.updateApplication(app);
   }
 
   /** Code checks first, then the AI check for whatever passed. */
@@ -299,22 +350,42 @@ export class Pipeline {
   }
   private finish(app: Application) {
     app.status = 'in_review';
-    rescore(app);
-    this.store.updateApplication(app);
+    this.save(app);
     return app;
   }
 
-  changeRequirement(id: string, requirementId: string, change: { level?: Level; eligible?: boolean | null }): Application {
-    const app = this.load(id);
-    if (app.status === 'analyzing' || app.status === 'generating') throw new AppError('busy', 'Wait for this step to finish.', 409);
-    const r = app.requirements.find(x => x.id === requirementId);
-    if (!r) throw new AppError('not_found', 'Requirement not found.', 404);
-    // Options in one either/or group always share a level.
-    if (change.level) for (const x of app.requirements) if (x === r || (r.group && x.group === r.group)) x.level = change.level;
-    if (change.eligible !== undefined) r.eligible = change.eligible;
-    rescore(app);
-    this.store.updateApplication(app);
-    return app;
+  async changeRequirement(id: string, requirementId: string, change: { level?: Level; eligible?: boolean | null }): Promise<Application> {
+    const open = () => {
+      const app = this.load(id);
+      if (app.status === 'analyzing' || app.status === 'generating') throw new AppError('busy', 'Wait for this step to finish.', 409);
+      const r = app.requirements.find(x => x.id === requirementId);
+      if (!r) throw new AppError('not_found', 'Requirement not found.', 404);
+      // Options in one either/or group always share a level.
+      return { app, r, same: app.requirements.filter(x => x === r || (r.group && x.group === r.group)) };
+    };
+    const save = (found: MatchResult['matches']) => {
+      const { app, r, same } = open();
+      if (change.level) for (const x of same) x.level = change.level;
+      if (change.eligible !== undefined) r.eligible = change.eligible;
+      app.match?.matches.push(...found);
+      this.save(app);
+      return app;
+    };
+
+    const { app, same } = open();
+    const { level } = change;
+    // Eligibility items were never compared with the user's facts, so do that before one counts.
+    const unmatched = level && level !== 'eligibility' && app.match
+      ? same.filter(x => !app.match!.matches.some(m => m.requirementId === x.id)).map(x => ({ ...x, level })) : [];
+    if (!unmatched.length) return save([]);
+    if (this.busy.has(id)) throw new AppError('busy', 'Your last change is still being saved.', 409);
+    this.busy.add(id);
+    try {
+      const raw = await this.ai.match(app.profile, app.job!.title, unmatched);
+      return save(cleanMatch(raw, unmatched, app.profile).matches); // Loads it again: it may have changed meanwhile.
+    } finally {
+      this.busy.delete(id);
+    }
   }
 
   /** The application to export. The user must have decided on every bullet. */
@@ -341,7 +412,8 @@ function unique(list: string[]): string[] {
 
 function message(e: unknown): string {
   if (e instanceof AppError) return e.message;
-  // Log the type only. The message could contain resume text.
-  console.error('Unexpected error:', e instanceof Error ? `${e.name} ${e.stack?.split('\n')[1]?.trim() ?? ''}` : typeof e);
+  // Log only the type and code position. The message could contain resume text, and the stack repeats it.
+  const at = e instanceof Error ? e.stack?.match(/[\\/]([\w.-]+\.[cm]?[jt]s:\d+:\d+)\)?$/m)?.[1] : undefined;
+  console.error('Unexpected error:', e instanceof Error ? e.name : typeof e, at ? `at ${at}` : '');
   return 'Something went wrong on the server. Please retry.';
 }

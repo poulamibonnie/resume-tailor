@@ -89,7 +89,6 @@ export type Questions = z.infer<typeof Questions>;
 
 export const AnswerResult = z.object({
   confirmsRequirement: z.boolean(),
-  adds: z.array(z.enum(['x', 'y', 'z'])),
   skills: z.array(z.string()),
   facts: z.array(z.object({
     text: z.string(),
@@ -129,6 +128,17 @@ export const CheckResult = z.object({
   })),
 });
 export type CheckResult = z.infer<typeof CheckResult>;
+
+const Rated = z.object({ reason: z.string(), score: z.number() });
+export const ScoreResult = z.object({
+  required: Rated.nullable(),
+  preferred: Rated.nullable(),
+  experience: Rated,
+  bullets: Rated,
+  format: Rated,
+  total: z.number(),
+});
+export type ScoreResult = z.infer<typeof ScoreResult>;
 
 // ---------- What the server stores and the app shows ----------
 
@@ -200,7 +210,14 @@ export type Bullet = Draft & {
 
 export type Score = {
   total: number;
-  components: { name: string; weight: number; value: number }[];
+  /** `value` is 0 to 1. `reason` is missing on scores saved before the AI gave them. */
+  components: { name: string; value: number; reason?: string }[];
+};
+
+export type Resume = {
+  name: string; contact: string; summary: string | null; skills: string[];
+  jobs: { title: string; employer: string; place: string; dates: string; bullets: string[] }[];
+  education: string[]; certifications: string[];
 };
 
 export type Status = 'analyzing' | 'needs_answers' | 'generating' | 'in_review' | 'exported' | 'failed';
@@ -216,12 +233,16 @@ export type Application = {
   profile: Profile;
   job: { title: string; company: string | null; minYears: number | null } | null;
   requirements: Requirement[];
-  initialMatch: MatchResult | null;
   match: MatchResult | null;
   gaps: Gap[] | null;
   bullets: Bullet[] | null;
+  /** The resume before any answers or rewriting, which scoreBefore rates. */
+  original?: Resume;
   scoreBefore: Score | null;
   scoreNow: Score | null;
+  /** What the scores were given for, and whether the resume or levels changed since. */
+  scoredFor?: { levels: string; resume: string };
+  scoreStale?: boolean;
 };
 
 export type ApplicationSummary = {

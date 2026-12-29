@@ -166,6 +166,7 @@ export function buildServer(o: { store: Store; ai: (store: Store) => Ai; accessC
     const b = z.object({ decision: z.enum(['accepted', 'edited', 'rejected']), text: z.string().max(1000).optional() }).parse(req.body);
     return me(req).pipeline.decide(id(req), bulletId, b.decision, b.text);
   });
+  app.post('/v1/applications/:id/score', req => me(req).pipeline.updateScore(id(req)));
   app.post('/v1/applications/:id/accept-all', req => me(req).pipeline.acceptAll(id(req)));
   app.get('/v1/applications/:id/export', async (req, reply) => {
     const { format } = z.object({ format: z.enum(['docx', 'html']) }).parse(req.query);

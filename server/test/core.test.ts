@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { calculationIsRight, checkDraft, numbersIn } from '../src/facts.ts';
-import { yearsWorked } from '../src/score.ts';
+import { cleanScore, yearsWorked } from '../src/score.ts';
 import type { Draft, Profile } from '../src/types.ts';
 
 const profile: Profile = {
@@ -37,6 +37,36 @@ test('rejects invented numbers, changed units and uncited facts', () => {
 test('rejects facts and employers from another job', () => {
   assert.match(checkDraft(draft({ text: 'Supported 300 users', factIds: ['b2'] }), profile)[0]!, /different job/);
   assert.match(checkDraft(draft({ text: 'Cut reporting time at Contoso' }), profile)[0]!, /different employer/);
+});
+
+test('rejects titles, employers, dates and certifications the profile does not support', () => {
+  const problems = (text: string, p = profile, factIds = ['b1']) => checkDraft(draft({ text, factIds }), p).join(' ');
+  assert.match(problems('As Senior Director, cut reporting time'), /title or level.*senior, director/);
+  assert.match(problems('Cut reporting time as Junior'), /title or level/);
+  assert.match(problems('Cut reporting time at Google'), /different employer/);
+  assert.match(problems('Cut reporting time in March'), /date/);
+  assert.match(problems('Cut reporting time as a certified expert'), /certification/);
+  const certified = { ...profile, certifications: ['AWS Developer'] };
+  assert.match(problems('Cut reporting time with AWS Developer skills', certified), /certification/);
+  assert.equal(problems('Cut reporting time as a certified AWS Developer', certified, ['b1', 'cert:0']), '');
+  assert.equal(problems('Cut reporting time at Northwind as Engineer since January'), '');
+  assert.equal(problems('Engineered faster reporting that may save hours'), '');
+});
+
+test('a bullet needs a fact from its own job', () => {
+  const p: Profile = { ...profile, answers: [{ id: 'a1', kind: 'answer', text: 'Used Kafka', experienceId: null }, { id: 'a2', kind: 'answer', text: 'Used Kafka', experienceId: 'e1' }] };
+  for (const experienceId of ['e1', 'e2']) assert.match(checkDraft(draft({ experienceId, text: 'Used Kafka', factIds: ['a1'] }), p)[0]!, /which job/);
+  assert.match(checkDraft(draft({ text: 'Used Kafka', factIds: ['b1', 'a1'] }), p)[0]!, /which job/);
+  assert.match(checkDraft(draft({ text: 'Used Java', factIds: ['skill:Java'] }), p)[0]!, /no fact from this job/);
+  assert.deepEqual(checkDraft(draft({ text: 'Used Kafka', factIds: ['a2'] }), p), []);
+});
+
+test('keeps the AI score inside 0 to 100', () => {
+  const part = (score: number) => ({ reason: 'why', score });
+  const s = cleanScore({ required: part(140), preferred: null, experience: part(-5), bullets: part(66.6), format: part(100), total: 101 });
+  assert.equal(s.total, 100);
+  assert.deepEqual(s.components.map(c => c.value), [1, 0, 0.67, 1]);
+  assert.equal(s.components[0]!.reason, 'why');
 });
 
 test('counts overlapping jobs once', () => {

@@ -1,15 +1,14 @@
 import { allFacts } from './facts.ts';
-import type { Application, Bullet, Experience, Gap, MatchResult, Profile, Requirement, Score, Strength } from './types.ts';
+import type { Application, Bullet, Experience, Gap, MatchResult, Profile, Requirement, Score, ScoreResult, Strength } from './types.ts';
 
 const VALUE: Record<Strength, number> = { shown: 1, listed: 0.5, missing: 0 };
-const TITLE = { same: 1, related: 0.5, different: 0 };
-const WEIGHT = { required: 40, preferred: 15, experience: 15, xyz: 15, format: 15 };
+/** Rough points per part of the score, used only to rank questions. The AI gives the score itself. */
+const WEIGHT = { required: 40, preferred: 15, bullets: 15 };
 export const MAX_QUESTIONS = 8;
 /** Keep room for questions about missing results and numbers, which score little but improve bullets most. */
 const MAX_REQUIREMENT_QUESTIONS = 5;
 
 const tier = (r: Requirement) => (r.level === 'eligibility' ? null : r.level === 'preferred' ? 'preferred' : 'required');
-const average = (n: number[]) => n.reduce((a, b) => a + b, 0) / n.length;
 
 function groups(reqs: Requirement[], which: 'required' | 'preferred'): Requirement[][] {
   const map = new Map<string, Requirement[]>();
@@ -47,61 +46,19 @@ export function yearsWorked(exps: Experience[], now = new Date()): number {
   return months / 12;
 }
 
-function compute(app: Application, strength: (r: Requirement) => Strength, match: MatchResult, xyz: number[], format: number): Score {
-  const parts: Score['components'] = [];
-  const add = (name: string, weight: number, value: number) => parts.push({ name, weight, value });
-  for (const [which, name] of [['required', 'Required and core skills'], ['preferred', 'Preferred skills']] as const) {
-    const g = groups(app.requirements, which);
-    if (g.length) add(name, WEIGHT[which], average(g.map(rs => Math.max(...rs.map(r => VALUE[strength(r)])))));
-  }
-  const title = TITLE[match.titleMatch];
-  const min = app.job?.minYears;
-  add('Title and experience', WEIGHT.experience, min ? average([title, Math.min(1, yearsWorked(app.profile.experiences) / min)]) : title);
-  if (xyz.length) add('XYZ bullets', WEIGHT.xyz, average(xyz));
-  add('Readable format', WEIGHT.format, format);
-  const total = parts.reduce((s, c) => s + c.weight * c.value, 0) / parts.reduce((s, c) => s + c.weight, 0);
-  return { total: Math.round(total * 100), components: parts };
-}
-
 const strengthFrom = (m: MatchResult) => (r: Requirement) => m.matches.find(x => x.requirementId === r.id)?.strength ?? 'missing';
-const xyzFrom = (m: MatchResult) => m.bullets.filter(b => b.achievement).map(b => average([+b.hasX, +b.hasY, +b.hasZ]));
-const layoutShare = (p: Profile) => average(Object.values(p.layout).map(Number));
+
+/** Keeps the AI's score inside 0 to 100, whatever it returns. */
+export function cleanScore(r: ScoreResult): Score {
+  const limit = (n: number) => Math.min(100, Math.max(0, Math.round(n)));
+  const parts = [['Required and core skills', r.required], ['Preferred skills', r.preferred], ['Title and experience', r.experience], ['XYZ bullets', r.bullets], ['Readable format', r.format]] as const;
+  return { total: limit(r.total), components: parts.flatMap(([name, p]) => (p ? [{ name, value: limit(p.score) / 100, reason: p.reason }] : [])) };
+}
 
 /** The text that will be exported for a bullet, or null when it is left out. */
 export function finalText(b: Bullet): string | null {
   if (b.check === 'kept_original' || b.decision === 'rejected') return b.original;
   return b.decision === 'edited' ? b.userText : b.text;
-}
-const usesNewText = (b: Bullet) => b.check === 'passed' && b.decision !== 'rejected';
-
-export function rescore(app: Application): void {
-  if (!app.initialMatch || !app.match) return;
-  const match = app.match;
-  app.scoreBefore = compute(app, strengthFrom(app.initialMatch), app.initialMatch, xyzFrom(app.initialMatch), layoutShare(app.profile));
-  if (!app.bullets) {
-    app.scoreNow = compute(app, strengthFrom(match), match, xyzFrom(match), layoutShare(app.profile));
-    return;
-  }
-  // Score the resume that will actually be exported, not what the user told us in chat.
-  const rewritten = app.bullets.filter(usesNewText);
-  const replaced = new Set(rewritten.map(b => b.originalId).filter(id => id !== null));
-  const facts = new Map(allFacts(app.profile).map(f => [f.id, f]));
-  const strength = (r: Requirement): Strength => {
-    const ids = match.matches.find(m => m.requirementId === r.id)?.factIds ?? [];
-    const known = ids.map(id => facts.get(id)).filter(f => f !== undefined);
-    if (known.some(f => f.kind === 'bullet' && !replaced.has(f.id))) return 'shown';
-    if (rewritten.some(b => b.requirementIds.includes(r.id) && b.factIds.some(id => ids.includes(id)))) return 'shown';
-    if (r.kind === 'qualification' && known.some(f => f.kind === 'education' || f.kind === 'certification')) return 'shown';
-    return known.some(f => f.kind === 'skill') ? 'listed' : 'missing';
-  };
-  const xyz = [
-    ...match.bullets.filter(b => b.achievement && !replaced.has(b.bulletId)).map(b => {
-      const first = app.initialMatch!.bullets.find(i => i.bulletId === b.bulletId) ?? b;
-      return average([+first.hasX, +first.hasY, +first.hasZ]);
-    }),
-    ...rewritten.map(b => average([b.x, b.y, b.z].map(v => (v ? 1 : 0)))),
-  ];
-  app.scoreNow = compute(app, strength, match, xyz, 1);
 }
 
 /** Drops anything in the AI's match that does not point at a real requirement, fact or bullet. */
@@ -127,7 +84,6 @@ export function cleanMatch(raw: MatchResult, reqs: Requirement[], p: Profile): M
 export function chooseGaps(app: Application): Gap[] {
   const match = app.match!;
   const strength = strengthFrom(match);
-  const weights = app.scoreBefore!.components.reduce((s, c) => s + c.weight, 0);
   const make = (g: Partial<Gap> & Pick<Gap, 'type' | 'points' | 'note'>, i: number): Gap => ({
     id: `g${i + 1}`, requirementId: null, bulletId: null, question: null, quickReplies: [], answer: null,
     status: g.type === 'true_gap' ? 'reported' : 'open', ...g,
@@ -147,7 +103,7 @@ export function chooseGaps(app: Application): Gap[] {
         type: real ? 'true_gap' : 'skill',
         requirementId: r.id,
         note: (askable ?? found[0])?.note ?? rs.map(x => x.text).join(' or '),
-        points: ((100 * WEIGHT[which]) / weights) * ((1 - best) / all.length),
+        points: WEIGHT[which] * ((1 - best) / all.length),
       });
     }
   }
@@ -155,7 +111,7 @@ export function chooseGaps(app: Application): Gap[] {
   const improve = match.gaps
     .filter(g => g.bulletId && ['result', 'measure', 'method'].includes(g.type))
     .filter((g, i, all) => all.findIndex(o => o.bulletId === g.bulletId) === i)
-    .map(g => ({ type: g.type, bulletId: g.bulletId, note: g.note, points: (100 * WEIGHT.xyz) / weights / 3 / achievements }));
+    .map(g => ({ type: g.type, bulletId: g.bulletId, note: g.note, points: WEIGHT.bullets / 3 / achievements }));
 
   const byPoints = (a: { points: number }, b: { points: number }) => b.points - a.points;
   const skills = needs.filter(n => n.type !== 'true_gap').sort(byPoints);
