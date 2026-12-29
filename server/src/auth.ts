@@ -40,16 +40,26 @@ export async function signUp(store: Store, email: string, password: string): Pro
   return startSession(store, user);
 }
 
-export async function signIn(store: Store, email: string, password: string): Promise<Session> {
+async function checkPassword(store: Store, email: string, password: string) {
   const user = store.userByEmail(email.trim().toLowerCase());
   // An unknown email, or an account that only uses Google, takes as long as a wrong password, so timing does not reveal who has an account.
   const [salt, key] = (user?.passwordHash || `${'A'.repeat(22)}==:${'A'.repeat(43)}=`).split(':').map(s => Buffer.from(s, 'base64')) as [Buffer, Buffer];
   const matches = timingSafeEqual(await derive(password, salt), key);
-  if (!user?.passwordHash || !matches) throw new AppError('sign_in', 'Wrong email or password.', 401);
+  return user?.passwordHash && matches ? user : null;
+}
+
+export async function signIn(store: Store, email: string, password: string): Promise<Session> {
+  const user = await checkPassword(store, email, password);
+  if (!user) throw new AppError('sign_in', 'Wrong email or password.', 401);
   return startSession(store, user);
 }
 
-/** Also signs the account out on every phone. */
+/** Asked again before a lasting change, so a borrowed phone or copied session is not enough. */
+export async function confirmPassword(store: Store, password: string) {
+  if (!await checkPassword(store, store.account()?.email ?? '', password)) throw new AppError('password', 'Wrong password.', 403);
+}
+
+/** Also signs the account out on every phone and disconnects Google. */
 export async function resetPassword(store: Store, email: string, password: string) {
   checkNewPassword(password);
   if (!store.setPassword(email.trim().toLowerCase(), await hashPassword(password))) throw new AppError('not_found', 'No account has that email.', 404);

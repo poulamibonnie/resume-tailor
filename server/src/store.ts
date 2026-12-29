@@ -71,6 +71,7 @@ export class Store {
     if (!user) return false;
     this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, user.id);
     this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    this.db.prepare('DELETE FROM google_accounts WHERE user_id = ?').run(user.id);
     return true;
   }
   addSession(tokenHash: string, userId: string, expiresAt: string) {

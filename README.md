@@ -44,6 +44,7 @@ each time. If you change something afterwards, tap **Update score**. Each update
 - The first account gets any data saved before accounts existed. Create yours first.
 - The demo and real servers have separate accounts. Create one on each.
 - **Forgot a password?** Double-click `reset-password.cmd`. For the demo, run `npm run reset-password -- --demo` in `server`.
+  This signs the account out everywhere and disconnects Google, so connect it again afterwards.
 - The monthly spending limit covers everyone together.
 
 ### Continue with Google (optional)
@@ -58,6 +59,7 @@ Set this up once on the PC. The sign-in button appears only after that.
 
 In the app, tap **Continue with Google**, enter the code on Google's page, and come back. Never enter a code someone else
 sent you. If you already have an account with that email, sign in with your password first and tap **Connect Google**.
+Do the same if your account uses a different email from your Google one. Otherwise you would create a second account.
 
 ## Privacy
 

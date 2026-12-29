@@ -259,6 +259,6 @@ export type ApplicationSummary = {
 export type Session = { token: string; email: string };
 export type Account = { email: string; google: boolean };
 export type GoogleStart = { flowId: string; userCode: string; url: string; interval: number };
-/** `session` is null when Google was connected to an account that is already signed in. */
-export type GoogleResult = { pending: true } | { pending: false; session: Session | null };
+/** `newEmail` asks the person to agree to a new account. `session` is null when Google was connected to a signed-in account. */
+export type GoogleResult = { pending: true } | { pending: false; newEmail: string } | { pending: false; session: Session | null };
 export type ServerStatus = { demo: boolean; spentUsd: number; limitUsd: number; google: boolean };

@@ -36,34 +36,34 @@ export async function connect(address: string, code: string): Promise<ServerStat
   let url = address.trim().replace(/\/+$/, '');
   if (!/^https?:\/\//.test(url)) url = `http://${url}`;
   if (!/:\d+$/.test(url) && url.startsWith('http://')) url += ':8787';
-  const previous = connection;
+  const next = { address: url, code: code.trim().toUpperCase() };
+  const status = await (await request('GET', '/status', undefined, next)).json() as ServerStatus;
   // Another address may be another server, so it never gets this one's session.
-  connection = { address: url, code: code.trim().toUpperCase(), session: previous?.address === url ? previous.session : undefined };
-  try {
-    const status = await get<ServerStatus>('/status');
-    await save(connection);
-    return status;
-  } catch (e) {
-    connection = previous;
-    throw e;
-  }
+  await save({ ...next, session: connection?.address === url ? connection.session : undefined });
+  return status;
+}
+
+/** Another server may have been chosen while a request was running. A session only belongs to the server that gave it. */
+async function saveSession(from: Connection | null, session: Session) {
+  if (!from || connection?.address !== from.address) throw new ApiError('moved', 'The connection changed. Sign in again.');
+  await save({ ...connection, session });
 }
 
 async function startSession(path: string, email: string, password: string) {
-  const session = await json<Session>('POST', path, { email, password });
-  await save({ ...connection!, session });
+  const from = connection;
+  await saveSession(from, await json<Session>('POST', path, { email, password }));
 }
 export const signUp = (email: string, password: string) => startSession('/auth/signup', email, password);
 export const signIn = (email: string, password: string) => startSession('/auth/login', email, password);
 
 export const startGoogle = () => json<GoogleStart>('POST', '/auth/google');
-export const connectGoogle = () => json<GoogleStart>('POST', '/auth/google/link');
-/** Returns true once Google has approved. Nothing is saved if the person has cancelled meanwhile. */
-export async function finishGoogle(flowId: string, wanted: () => boolean): Promise<boolean> {
-  const r = await json<GoogleResult>('POST', '/auth/google/finish', { flowId });
-  if (r.pending) return false;
-  if (r.session && wanted()) await save({ ...connection!, session: r.session });
-  return true;
+export const connectGoogle = (password: string) => json<GoogleStart>('POST', '/auth/google/link', { password });
+/** Saves the session once Google has approved, unless the person has cancelled meanwhile. `create` agrees to a new account. */
+export async function finishGoogle(flowId: string, wanted: () => boolean, create = false): Promise<GoogleResult> {
+  const from = connection;
+  const r = await json<GoogleResult>('POST', '/auth/google/finish', { flowId, create });
+  if ('session' in r && r.session && wanted()) await saveSession(from, r.session);
+  return r;
 }
 
 /** Signs out on this phone even if the PC cannot be reached. */
@@ -74,16 +74,16 @@ export async function signOut() {
   if (connection) await save({ ...connection, session: undefined });
 }
 
-async function request(method: string, path: string, body?: object | File) {
-  if (!connection) throw new ApiError('no_connection', 'Connect to your PC first.');
-  const { session } = connection;
+async function request(method: string, path: string, body?: object | File, to: Connection | null = connection) {
+  if (!to) throw new ApiError('no_connection', 'Connect to your PC first.');
+  const { session } = to;
   const isFile = body instanceof File;
   let res;
   try {
-    res = await fetch(`${connection.address}/v1${path}`, {
+    res = await fetch(`${to.address}/v1${path}`, {
       method,
       headers: {
-        'X-Access-Code': connection.code,
+        'X-Access-Code': to.code,
         ...(session ? { Authorization: `Bearer ${session.token}` } : {}),
         ...(body ? { 'Content-Type': isFile ? 'application/octet-stream' : 'application/json' } : {}),
       },

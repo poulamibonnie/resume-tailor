@@ -12,9 +12,9 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [google, setGoogle] = useState(false);
-  // Without an answer the button stays hidden. Password sign-in shows any connection problem.
-  useFocusEffect(useCallback(() => { api.status().then(s => setGoogle(s.google), () => {}); }, []));
+  const [google, setGoogle] = useState<boolean | 'unknown'>(false);
+  const checkGoogle = useCallback(() => { api.status().then(s => setGoogle(s.google), () => setGoogle('unknown')); }, []);
+  useFocusEffect(checkGoogle);
 
   const submit = async () => {
     if (creating && password !== again) return setError('The two passwords are different.');
@@ -43,7 +43,8 @@ export default function Login() {
         <Button title={creating ? 'Create account' : 'Sign in'} onPress={submit} busy={busy} disabled={!email.trim() || !password || (creating && !again)} />
       </Card>
       <ErrorNote text={error} />
-      {google ? <Google onDone={() => router.dismissTo('/')} /> : null}
+      {google === 'unknown' ? <><T kind="quiet">Your PC did not answer, so some ways to sign in may be missing.</T><Button kind="plain" title="Try again" onPress={checkGoogle} /></>
+        : google ? <Google onDone={() => router.dismissTo('/')} /> : null}
       <Button kind="plain" title={creating ? 'I already have an account' : 'Create an account'} disabled={busy} onPress={swap} />
       <Button kind="plain" title="Connection" disabled={busy} onPress={() => router.push('/connect')} />
       <T kind="quiet">{creating

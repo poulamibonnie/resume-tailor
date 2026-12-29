@@ -25,7 +25,7 @@ try {
   const email = await ask('Account email: ');
   const password = await ask('New password (at least 10 characters): ');
   await resetPassword(store, email, password);
-  console.log('\nPassword changed. Sign in again on the iPhone.');
+  console.log('\nPassword changed. Sign in again on the iPhone. If you used Google, connect it again there.');
 } catch (e) {
   console.error(`\n${e instanceof Error ? e.message : 'Something went wrong.'}`);
   process.exitCode = 1;

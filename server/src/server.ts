@@ -4,7 +4,7 @@ import type { FastifyRequest } from 'fastify';
 import mammoth from 'mammoth';
 import { z } from 'zod';
 import type { Ai, ResumeInput } from './ai.ts';
-import { signIn, signOut, signUp, userForToken } from './auth.ts';
+import { confirmPassword, signIn, signOut, signUp, userForToken } from './auth.ts';
 import { AppError } from './errors.ts';
 import { buildResume, toDocx, toHtml } from './export.ts';
 import type { GoogleSignIn } from './google.ts';
@@ -126,8 +126,17 @@ export function buildServer(o: { store: Store; ai: (store: Store) => Ai; accessC
     return o.google;
   };
   app.post('/v1/auth/google', async req => google().start(req.ip, null));
-  app.post('/v1/auth/google/link', async req => google().start(req.ip, me(req).store.userId));
-  app.post('/v1/auth/google/finish', async req => google().finish(z.object({ flowId: z.string().max(100) }).parse(req.body).flowId, userForToken(store, token(req))));
+  app.post('/v1/auth/google/link', async req => {
+    const { password } = Credentials.pick({ password: true }).parse(req.body);
+    const own = me(req).store;
+    const g = google();
+    await limited(req, () => confirmPassword(own, password));
+    return g.start(req.ip, own.userId);
+  });
+  app.post('/v1/auth/google/finish', async req => {
+    const { flowId, create } = z.object({ flowId: z.string().max(100), create: z.boolean().default(false) }).parse(req.body);
+    return google().finish(flowId, userForToken(store, token(req)), create);
+  });
   app.get('/v1/account', req => me(req).store.account());
   app.post('/v1/auth/logout', req => { signOut(store, token(req)); return { signedOut: true }; });
 
